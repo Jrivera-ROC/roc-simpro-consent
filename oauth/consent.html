@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Simpro Connector Sign-in</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1b1f24; --muted:#5b6470; --line:#d9dee5; --accent:#c2410c; --accent-text:#fff; --err:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1f25; --text:#e8ebef; --muted:#9aa4b0; --line:#2c333c; --accent:#f97316; --accent-text:#111; --err:#f97066; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px; width:100%; max-width:420px; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  p { margin:0 0 14px; color:var(--muted); }
+  label { display:block; font-size:14px; margin:12px 0 6px; }
+  input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--text); font-size:16px; }
+  button { margin-top:14px; width:100%; padding:11px; border:0; border-radius:8px; background:var(--accent); color:var(--accent-text); font-size:15px; font-weight:600; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button:disabled { opacity:.6; cursor:default; }
+  .row { display:flex; gap:10px; } .row button { flex:1; }
+  .box { border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin:12px 0; font-size:14px; }
+  .box div { margin:2px 0; } .k { color:var(--muted); }
+  .err { color:var(--err); font-size:14px; margin-top:12px; min-height:1em; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <section id="loading"><p>Loading…</p></section>
+
+  <section id="signin" hidden>
+    <h1>Sign in to approve</h1>
+    <p>Claude is asking for read-only access to Simpro data. Sign in with your approved work email.</p>
+    <form id="emailForm">
+      <label for="email">Work email</label>
+      <input id="email" type="email" autocomplete="email" required>
+      <button type="submit">Email me a sign-in code</button>
+    </form>
+    <form id="codeForm" hidden>
+      <label for="code">Code from the email</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" required>
+      <button type="submit">Verify</button>
+    </form>
+  </section>
+
+  <section id="consent" hidden>
+    <h1>Allow access?</h1>
+    <p><strong id="clientName"></strong> wants to read Simpro data through the ROC read-only connector.</p>
+    <div class="box">
+      <div><span class="k">Signed in as:</span> <span id="userEmail"></span></div>
+      <div><span class="k">Returns to:</span> <span id="redirectUri"></span></div>
+      <div><span class="k">Access:</span> Read-only (jobs, quotes, invoices, customers, sites, employees)</div>
+    </div>
+    <div class="row">
+      <button id="deny" class="secondary" type="button">Deny</button>
+      <button id="approve" type="button">Approve</button>
+    </div>
+  </section>
+
+  <section id="done" hidden><h1>Returning to Claude…</h1></section>
+  <div id="error" class="err" role="alert"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.95.0/dist/umd/supabase.min.js"></script>
+<script>
+  // Fill these in for the CONNECTOR project (not the live homebase project).
+  // The publishable/anon key is designed to be public; never put a service_role/secret key here.
+  const SUPABASE_URL = 'https://REPLACE-PROJECT-REF.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'REPLACE-WITH-PUBLISHABLE-KEY';
+
+  const $ = (id) => document.getElementById(id);
+  const show = (id) => ['loading','signin','consent','done'].forEach((s) => ($(s).hidden = s !== id));
+  const fail = (msg) => { $('error').textContent = msg; };
+  const go = (url) => {
+    if (!/^https?:\/\//i.test(url)) return fail('Unexpected redirect from the sign-in server.');
+    show('done'); window.location.assign(url);
+  };
+
+  const authorizationId = new URLSearchParams(location.search).get('authorization_id');
+  const sb = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
+  async function loadConsent() {
+    const { data, error } = await sb.auth.oauth.getAuthorizationDetails(authorizationId);
+    if (error || !data) { show('signin'); return fail(error ? error.message : 'Invalid authorization request.'); }
+    if (!('authorization_id' in data) && data.redirect_url) return go(data.redirect_url); // already approved earlier
+    $('clientName').textContent = (data.client && data.client.name) || 'An application';
+    $('userEmail').textContent = (data.user && data.user.email) || '';
+    $('redirectUri').textContent = data.redirect_uri || '';
+    show('consent');
+  }
+
+  async function decide(approve) {
+    $('approve').disabled = $('deny').disabled = true;
+    const fn = approve ? sb.auth.oauth.approveAuthorization : sb.auth.oauth.denyAuthorization;
+    const { data, error } = await fn.call(sb.auth.oauth, authorizationId);
+    if (error || !data) { $('approve').disabled = $('deny').disabled = false; return fail(error ? error.message : 'Request failed.'); }
+    go(data.redirect_url);
+  }
+
+  $('emailForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); fail('');
+    const email = $('email').value.trim();
+    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.href } });
+    if (error) return fail(error.message.includes('Signups not allowed') ? 'This email is not approved for the connector.' : error.message);
+    $('emailForm').hidden = true; $('codeForm').hidden = false; $('code').focus();
+  });
+
+  $('codeForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); fail('');
+    const { error } = await sb.auth.verifyOtp({ email: $('email').value.trim(), token: $('code').value.trim(), type: 'email' });
+    if (error) return fail(error.message);
+    loadConsent();
+  });
+
+  $('approve').addEventListener('click', () => decide(true));
+  $('deny').addEventListener('click', () => decide(false));
+
+  (async () => {
+    if (!authorizationId) { show('signin'); $('emailForm').hidden = true; return fail('Missing authorization_id. Start the connection from Claude.'); }
+    const { data } = await sb.auth.getSession();
+    if (data && data.session) loadConsent(); else show('signin');
+  })();
+</script>
+</body>
+</html>
