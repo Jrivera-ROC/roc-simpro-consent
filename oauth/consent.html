@@ -31,17 +31,13 @@
 
   <section id="signin" hidden>
     <h1>Sign in to approve</h1>
-    <p>Claude is asking for read-only access to Simpro data. Sign in with your approved work email.</p>
+    <p>Claude is asking for read-only access to Simpro data. Sign in with your approved work email; we will email you a sign-in link.</p>
     <form id="emailForm">
       <label for="email">Work email</label>
       <input id="email" type="email" autocomplete="email" required>
-      <button type="submit">Email me a sign-in code</button>
+      <button type="submit">Email me a sign-in link</button>
     </form>
-    <form id="codeForm" hidden>
-      <label for="code">Code from the email</label>
-      <input id="code" inputmode="numeric" autocomplete="one-time-code" required>
-      <button type="submit">Verify</button>
-    </form>
+    <p id="sent" hidden>Check your email and click the sign-in link. It opens this page again and continues here.</p>
   </section>
 
   <section id="consent" hidden>
@@ -66,8 +62,8 @@
 <script>
   // Fill these in for the CONNECTOR project (not the live homebase project).
   // The publishable/anon key is designed to be public; never put a service_role/secret key here.
-  const SUPABASE_URL = 'https://REPLACE-PROJECT-REF.supabase.co';
-  const SUPABASE_PUBLISHABLE_KEY = 'REPLACE-WITH-PUBLISHABLE-KEY';
+  const SUPABASE_URL = 'https://rwfzbolthqfzvgerudcz.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_N-ZtIel_YF_M2LZdDMK5Mw_Mh8a3P4o';
 
   const $ = (id) => document.getElementById(id);
   const show = (id) => ['loading','signin','consent','done'].forEach((s) => ($(s).hidden = s !== id));
@@ -103,15 +99,9 @@
     const email = $('email').value.trim();
     const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.href } });
     if (error) return fail(error.message.includes('Signups not allowed') ? 'This email is not approved for the connector.' : error.message);
-    $('emailForm').hidden = true; $('codeForm').hidden = false; $('code').focus();
+    $('emailForm').hidden = true; $('sent').hidden = false;
   });
 
-  $('codeForm').addEventListener('submit', async (e) => {
-    e.preventDefault(); fail('');
-    const { error } = await sb.auth.verifyOtp({ email: $('email').value.trim(), token: $('code').value.trim(), type: 'email' });
-    if (error) return fail(error.message);
-    loadConsent();
-  });
 
   $('approve').addEventListener('click', () => decide(true));
   $('deny').addEventListener('click', () => decide(false));
